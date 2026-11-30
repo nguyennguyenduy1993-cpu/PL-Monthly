@@ -2123,6 +2123,9 @@ D_CO.TC = D_CO.TrC = D_CO.BRI = D_CO.NVQ;
 const D_CM = { QT: ['icombo', 'Combo', 'Food', 'Drink'], PHI: ['icombo', 'Combo', 'Food', 'Drink'] }; // Cinemunch
 const dCols = (c) => ({ co: D_CO[c] || D_CO.NVQ, cm: D_CM[c] || [] });
 const OCC_HI = 0.5, OCC_HI_WE = 0.6, OCC_LO = 0.15, OCC_TG = 0.35;
+// số phòng, ghế và số suất/ngày (file GLX_6_rap_phong_ghe: min = số phòng × 6; max = ngày nhiều suất nhất BOVN 01–12/11/2026)
+const MIN_PER_ROOM = 6;
+const SCAP = { QT: { rooms: 7, seats: 1020, max: 48 }, TC: { rooms: 7, seats: 1337, max: 44 }, NVQ: { rooms: 7, seats: 1216, max: 46 }, TrC: { rooms: 6, seats: 805, max: 37 }, BRI: { rooms: 5, seats: 476, max: 31 }, PHI: { rooms: 6, seats: 722, max: 37 } };
 const COMBO_COLS = ['CB1', 'CB1Ex', 'CB2', 'CB2Ex', 'Combo3', 'Combo4'];
 
 /* phân loại món Concession Item Sales vào cột Daily CO (CB1/CB2 gồm U22, Milo, Ovaltine, CB small; Premium tính vào Extra) */
@@ -2249,6 +2252,7 @@ function filmAgg(c, days) {
 function filmCmp(c, P) {
   const cur = filmAgg(c, P.days); if (!cur) return null;
   const F = Object.values(cur).filter((f) => f.sessions > 0 || f.adm > 0); const TA = F.reduce((a, f) => a + f.adm, 0), TS = F.reduce((a, f) => a + f.sessions, 0);
+  const ndF = P.days.filter((x) => { const q = dayRec(c, x); return q && q.films && q.films.length; }).length || P.n;
   const Y = filmAgg(c, P.b1), W = filmAgg(c, P.b2); const avg = TS ? TA / TS : null; const capT = F.reduce((a, f) => a + (fin(f.occupancy) && f.occupancy ? f.adm / f.occupancy : 0), 0); const occ = capT ? TA / capT : null;
   const rows = F.map((f) => { const y = Y && Y[f.film], w = W && W[f.film]; const aps = f.sessions ? f.adm / f.sessions : null;
     const o = { ...f, shA: TA ? f.adm / TA : null, shS: TS ? f.sessions / TS : null, aps, y: Y ? (y ? y.adm : 0) : null, w: W ? (w ? w.adm : 0) : null };
@@ -2256,13 +2260,13 @@ function filmCmp(c, P) {
     const op = isoPad(f.opening); o.isNew = op && op > dAdd(P.to, -7); o.preview = op && op > P.to;
     const gap = fin(o.shA) && fin(o.shS) ? o.shA - o.shS : 0;
     // chuẩn: thiếu suất khi %OCC phim ≥ 50% (T7, CN ≥ 60%); dư suất khi %OCC < 15% từ 2 suất/ngày trở lên, hoặc có suất không khách. Số suất gợi ý để %OCC về 35%
-    const nd = P.n, wk = P.days.every((x) => [0, 6].includes(dDow(x))), hiT = wk ? OCC_HI_WE : OCC_HI, spd = f.sessions / nd;
+    const nd = ndF, wk = P.days.every((x) => [0, 6].includes(dDow(x))), hiT = wk ? OCC_HI_WE : OCC_HI, spd = f.sessions / nd;
     const capS = fin(f.occupancy) && f.occupancy > 0 && f.sessions ? f.adm / f.occupancy / f.sessions : null; o.capS = capS; o.hiT = hiT;
     const need = capS ? Math.max(1, Math.ceil(f.adm / nd / (capS * OCC_TG))) : null; o.dS = fin(need) ? need - spd : null;
     const hot = fin(f.occupancy) && f.occupancy >= hiT && f.sessions >= 1;
     const cold = f.sessions >= 1 && (f.adm === 0 || (fin(f.occupancy) && f.occupancy < OCC_LO && spd >= 2));
     o.flag = hot ? 'Thiếu suất' : cold ? 'Dư suất' : ''; o.adv = !o.flag || !fin(o.dS) ? '' : o.flag === 'Thiếu suất' ? `+${Math.max(1, Math.round(o.dS))} suất/ngày` : f.adm === 0 ? `bỏ ${f0(spd)} suất/ngày` : `-${Math.max(1, Math.round(-o.dS))} suất/ngày`; return o; }).sort((a, b) => b.adm - a.adm);
-  return { rows, TA, TS, avg, occ, hasY: !!Y, hasW: !!W };
+  return { rows, TA, TS, avg, occ, nd: ndF, hasY: !!Y, hasW: !!W };
 }
 
 function dailyNotes(c, P) {
@@ -2278,18 +2282,31 @@ function dailyNotes(c, P) {
   const wb = w && fin(w.spp) ? w : y, wl = w && fin(w.spp) ? lw : l1;
   fnbNotes(c, P, r, y, w, add);
   // phim
-  const fc = filmCmp(c, P); const nx = P.single ? 'ngày mai' : 'các ngày tới';
+  const fc = filmCmp(c, P); const N1 = fc ? fc.nd : P.n, sd = (v) => (N1 > 1 ? f1(v) : f0(v)); const nx = P.single ? 'ngày mai' : 'các ngày tới';
   if (fc && fc.rows.length) { const R = fc.rows; const top = R[0];
     if (top && fc.TA) add(top.shA > 0.5 ? 'warn' : 'flat', `${top.film} chiếm ${pc(top.shA)} admit trên ${pc(top.shS)} suất (${fR(top.aps)} admit/suất, %OCC ${pc(top.occupancy)}).`, '', 'Top film');
     const hot = R.filter((f) => f.flag === 'Thiếu suất').slice(0, 3); const cold = R.filter((f) => f.flag === 'Dư suất').slice(0, 4);
     const tr = (f) => [fin(f.dy) ? `${dp(f.dy)} so với ${l1}` : '', fin(f.dw) ? `${dp(f.dw)} so với ${lw}` : ''].filter(Boolean).join(', ');
     const std = `chuẩn thiếu suất %OCC ≥ ${pc(R[0] ? R[0].hiT : OCC_HI)}, dư suất < ${pc(OCC_LO)}, mục tiêu ${pc(OCC_TG)}`;
     if (hot.length || cold.length) add('flat', `Đánh giá suất theo ${std}${P.single ? '' : ' (bình quân/ngày trong kỳ)'}.`, '', 'Top film');
-    hot.forEach((f) => { const tr0 = tr(f); add('good', `${f.film}: thiếu suất – %OCC ${pc(f.occupancy)}, ${f0(f.sessions / P.n)} suất/ngày, ${fR(f.aps)} admit/suất${tr0 ? ', admit ' + tr0 : ''}. Cần khoảng ${f.adv} để %OCC về ${pc(OCC_TG)}.`,
+    hot.forEach((f) => { const tr0 = tr(f); add('good', `${f.film}: thiếu suất – %OCC ${pc(f.occupancy)}, ${sd(f.sessions / N1)} suất/ngày, ${fR(f.aps)} admit/suất${tr0 ? ', admit ' + tr0 : ''}. Cần khoảng ${f.adv} để %OCC về ${pc(OCC_TG)}.`,
       `Thêm suất giờ cao điểm cho ${nx}, lấy suất từ phim dư suất bên dưới${(f.dy || 0) < 0 && (f.dw || 0) < 0 ? '; admit đang giảm nên thêm từ từ, theo dõi lấp đầy suất mới' : ''}.`, 'Top film'); });
     cold.forEach((f) => { if (f.adm === 0) { add('bad', `${f.film}: ${f0(f.sessions)} suất không có khách.`, `Rà suất giờ thấp điểm của phim này cho ${nx}; giữ lại nếu là suất theo cam kết phát hành.`, 'Top film'); return; }
-      add((f.dy || 0) < 0 || (f.dw || 0) < 0 ? 'bad' : 'warn', `${f.film}: dư suất – %OCC ${pc(f.occupancy)}, ${f0(f.sessions / P.n)} suất/ngày, ${fR(f.aps)} admit/suất${tr(f) ? ', admit ' + tr(f) : ''}. Nên ${f.adv} để %OCC về ${pc(OCC_TG)}.`,
+      add((f.dy || 0) < 0 || (f.dw || 0) < 0 ? 'bad' : 'warn', `${f.film}: dư suất – %OCC ${pc(f.occupancy)}, ${sd(f.sessions / N1)} suất/ngày, ${fR(f.aps)} admit/suất${tr(f) ? ', admit ' + tr(f) : ''}. Nên ${f.adv} để %OCC về ${pc(OCC_TG)}.`,
         `Cắt suất giờ thấp điểm cho ${nx}, giữ suất giờ cao điểm; chuyển suất sang phim thiếu suất.`, 'Top film'); });
+    const one = R.filter((f) => !f.preview && !f.isNew && f.adm > 0 && f.flag !== 'Dư suất' && f.sessions / N1 <= 1 && fin(f.occupancy) && f.occupancy < OCC_TG).slice(0, 4);
+    one.forEach((f) => add('warn', `${f.film}: còn ${sd(f.sessions / N1)} suất/ngày, %OCC ${pc(f.occupancy)}, ${fR(f.aps)} admit/suất.`, `Kiểm tra cam kết suất với phát hành; không có cam kết thì bỏ suất này cho ${nx} và trả suất cho phim thiếu suất.`, 'Top film'));
+    const cap = SCAP[c]; if (cap) { const cur = fc.TS / N1, mn = cap.rooms * MIN_PER_ROOM, mx = cap.max, r1 = (v) => Math.round(v);
+      const plus = hot.reduce((a, f) => a + Math.max(1, r1(f.dS)), 0), minus = cold.reduce((a, f) => a + (f.adm === 0 ? r1(f.sessions / N1) : Math.max(1, r1(-f.dS))), 0), proj = cur + plus - minus;
+      const st = `Tổng suất ${sd(cur)} suất/ngày, khung của rạp ${mn}–${mx} suất (${cap.rooms} phòng, ${f0(cap.seats)} ghế)`;
+      const pr = 'ưu tiên phim dư suất và phim còn 1 suất %OCC thấp';
+      if (cur > mx) add('warn', `${st}: đang vượt max ${mx} khoảng ${sd(cur - mx)} suất.`, `Giảm ít nhất ${Math.ceil(cur - mx)} suất/ngày cho ${nx}, ${pr}${plus ? '; suất thêm cho phim thiếu suất phải lấy từ suất cắt, không tăng tổng' : ''}.`, 'Top film');
+      else if (cur < mn) add('warn', `${st}: đang dưới min ${mn} khoảng ${sd(mn - cur)} suất.`, `Thêm ít nhất ${Math.ceil(mn - cur)} suất/ngày cho ${nx} vào phim %OCC cao nhất${minus ? '; suất của phim dư suất chuyển sang phim khác thay vì cắt' : ''}.`, 'Top film');
+      else if (plus || minus) { const mv = `thêm ${plus}, cắt ${minus} → còn ${sd(proj)} suất/ngày`;
+        if (proj > mx) add('warn', `${st}. Theo đề xuất trên: ${mv}, vượt max ${mx}.`, `Chỉ thêm tối đa ${Math.max(0, Math.floor(mx - cur + minus))} suất; phần thêm còn lại lấy từ suất của phim dư suất hoặc phim %OCC thấp nhất.`, 'Top film');
+        else if (proj < mn) add('warn', `${st}. Theo đề xuất trên: ${mv}, dưới min ${mn}.`, `Chỉ cắt tối đa ${Math.max(0, Math.floor(cur + plus - mn))} suất; số suất còn lại chuyển sang phim thiếu suất hoặc phim có %OCC cao nhất thay vì cắt.`, 'Top film');
+        else add('flat', `${st}. Theo đề xuất trên: ${mv}, nằm trong khung.`, '', 'Top film'); }
+      else add('flat', `${st}, nằm trong khung.`, '', 'Top film'); }
     const drop = R.filter((f) => f.flag !== 'Dư suất' && fin(f.dw) && f.dw <= -0.4 && f.w >= 50).slice(0, 3);
     if (drop.length) add('warn', `Giảm mạnh so với ${lw}: ${drop.map((f) => `${f.film} ${f0(f.adm)} admit (${dp(f.dw)})`).join(', ')}.`, 'Theo dõi thêm 1–2 ngày; nếu tiếp tục giảm thì rút suất trước cuối tuần.', 'Top film');
     const nw = R.filter((f) => f.isNew && !f.preview && f.sessions); if (nw.length) add('flat', `Phim mới trong 7 ngày: ${nw.map((f) => `${f.film} ${f0(f.adm)} admit, ${fR(f.aps)} admit/suất`).join('; ')}.`, '', 'Top film');
@@ -3204,7 +3221,7 @@ async function areaPDF(short) {
   MD.T.filter((t) => !/^top/.test(t.key)).forEach((t) => { R.h3(pdfClean(t.title)); const n = t.head.length; const cols = t.head.map((x, i) => (t.wide ? { t: x, w: i < 2 ? 120 : 55, al: i < 2 ? 'left' : undefined } : { t: i ? x : x || 'Chỉ tiêu', w: i ? (n >= 9 ? 45 : n > 6 ? 57 : 62) : n > 6 ? 110 : 180 }));
     R.table(cols, t.rows.map((r) => (r.sec ? [{ t: pdfClean(r.sec), bold: true, fill: '#F5F6F8' }, ...Array(n - 1).fill({ t: '', fill: '#F5F6F8' })] : r.cells.map((x, i) => ({ t: i ? x.t : pdfClean(x.t), fill: /ron/.test(r.cls || '') ? '#F1F5FB' : /roff/.test(r.cls || '') ? '#FBF7EF' : undefined, bold: !!x.b || r.cls === 'tot', color: x.tone === 'bad' ? R.C.red : x.tone === 'good' ? R.C.green : null })))), { size: 8 });
     if (t.notes.length) { if (t.noteTitle) R.p(pdfClean(t.noteTitle), { size: 9, bold: true }); pdfNotes(R, t.notes, short); } R.gap(4); });
-  const bytes = R.save(); const blob = new Blob([bytes], { type: 'application/pdf' }); const name = `Bao_cao_FnB_${c}_${MD.W[0][0]}_${MD.W[0][MD.W[0].length - 1]}${short ? '_tom_tat' : ''}.pdf`; window.__pdf = blob;
+  const bytes = R.save(); const blob = new Blob([bytes], { type: 'application/pdf' }); const dd = (d) => d.slice(8, 10) + d.slice(5, 7) + d.slice(0, 4); const name = `FnB Report ${c} ${dd(MD.W[0][0])}-${dd(MD.W[0][MD.W[0].length - 1])}${short ? ' Summary' : ''}.pdf`; window.__pdf = blob;
   if (window.claude && window.claude.use) { const dl = await window.claude.use('downloads').catch(() => null); if (dl) { try { await dl.save({ filename: name, data: blob }); toast('Đã xuất ' + name); } catch (e) { toast('Chưa tải được file: ' + (e.message || e), 5000); } return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); toast('Đã xuất ' + name);
 }
