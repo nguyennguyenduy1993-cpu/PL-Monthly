@@ -2305,8 +2305,7 @@ function dailyNotes(c, P) {
       else if (plus || minus) { const mv = `thêm ${plus}, cắt ${minus} → còn ${sd(proj)} suất/ngày`;
         if (proj > mx) add('warn', `${st}. Theo đề xuất trên: ${mv}, vượt max ${mx}.`, `Chỉ thêm tối đa ${Math.max(0, Math.floor(mx - cur + minus))} suất; phần thêm còn lại lấy từ suất của phim dư suất hoặc phim %OCC thấp nhất.`, 'Top film');
         else if (proj < mn) add('warn', `${st}. Theo đề xuất trên: ${mv}, dưới min ${mn}.`, `Chỉ cắt tối đa ${Math.max(0, Math.floor(cur + plus - mn))} suất; số suất còn lại chuyển sang phim thiếu suất hoặc phim có %OCC cao nhất thay vì cắt.`, 'Top film');
-        else add('flat', `${st}. Theo đề xuất trên: ${mv}, nằm trong khung.`, '', 'Top film'); }
-      else add('flat', `${st}, nằm trong khung.`, '', 'Top film'); }
+      } }
     const drop = R.filter((f) => f.flag !== 'Dư suất' && fin(f.dw) && f.dw <= -0.4 && f.w >= 50).slice(0, 3);
     if (drop.length) add('warn', `Giảm mạnh so với ${lw}: ${drop.map((f) => `${f.film} ${f0(f.adm)} admit (${dp(f.dw)})`).join(', ')}.`, 'Theo dõi thêm 1–2 ngày; nếu tiếp tục giảm thì rút suất trước cuối tuần.', 'Top film');
     const nw = R.filter((f) => f.isNew && !f.preview && f.sessions); if (nw.length) add('flat', `Phim mới trong 7 ngày: ${nw.map((f) => `${f.film} ${f0(f.adm)} admit, ${fR(f.aps)} admit/suất`).join('; ')}.`, '', 'Top film');
