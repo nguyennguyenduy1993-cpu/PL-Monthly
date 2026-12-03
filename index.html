@@ -1733,9 +1733,32 @@ async function init() {
   $('#bMiss').onclick = () => missModal();
   $('#main').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act; if (a === 'up') fu.click(); else if (a === 'opexIn') opexEntry(); else if (a === 'opexEx') opexExplain(); else if (a === 'cm') opexExplain(+b.dataset.m, b.dataset.f); else if (a === 'dq' || a === 'dh') { S.dhit = a === 'dh'; render(); } else if (a === 'doph') ophModal(); else if (a === 'apdf') areaPDF(b.dataset.short === '1').catch((e) => toast('Lỗi tạo PDF: ' + e.message, 5000)); else if (a === 'dday') { S.dfrom = S.dto = b.dataset.d; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
   window.addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(() => { if (S.mode !== 'daily' && S.months && S.months.length) drawYear(period()); }, 150); });
-  render(); fbConnect();
+  render(); fbConnect(); asRecover();
 }
 
+
+
+/* ---------- tự lưu ngầm cho Nhập OPEX / Giải trình OPEX ----------
+   Mỗi lần gõ: ghi ngay phần thay đổi vào localStorage (giữ được khi refresh/tắt máy), sau 0.8s ghi vào dữ liệu + Firebase.
+   Khi mở lại app mà còn phần chưa ghi xong thì tự ghi tiếp. */
+const AS_KEY = 'plm_autosave';
+const asGet = () => { try { return JSON.parse(localStorage.getItem(AS_KEY) || '{}'); } catch (e) { return {}; } };
+const asPut = (d) => { try { Object.keys(d).forEach((k) => { if (!Object.keys(d[k] || {}).length) delete d[k]; }); Object.keys(d).length ? localStorage.setItem(AS_KEY, JSON.stringify(d)) : localStorage.removeItem(AS_KEY); } catch (e) {} };
+const asDraft = (kind, out) => { const d = asGet(); d[kind] = { ...(d[kind] || {}), ...out }; asPut(d); };
+const asClear = (kind, out) => { const d = asGet(); if (!d[kind]) return; Object.keys(out).forEach((k) => { if (JSON.stringify(d[kind][k]) === JSON.stringify(out[k])) delete d[kind][k]; }); asPut(d); };
+async function asRecover() { const d = asGet(); for (const kind of ['opex', 'opexnote']) { const o = d[kind]; if (!o || !Object.keys(o).length) continue;
+    await persist(kind, o); Object.keys(o).forEach((k) => { if (o[k] == null) delete S.up[kind][k]; }); saveCache(); asClear(kind, o); }
+  if (Object.keys(d).length) render(); }
+// gắn tự lưu vào 1 modal: build() trả về phần thay đổi {key: value} hoặc 'err'
+function autoSave(m, kind, build, okMsg) { let t = null, busy = null, dirty = false; const st = document.createElement('span'); st.className = 'mut sm asst'; m.querySelector('.mfoot').prepend(st);
+  const commit = async () => { clearTimeout(t); t = null; if (busy) await busy; const out = build(); if (out === 'err' || !Object.keys(out).length) return out;
+    busy = (async () => { asDraft(kind, out); dirty = true; st.textContent = 'Đang lưu…'; const fb = await persist(kind, out); Object.keys(out).forEach((k) => { if (out[k] == null) delete S.up[kind][k]; }); saveCache(); asClear(kind, out);
+      st.textContent = fb ? `Đã tự lưu ${new Date().toTimeString().slice(0, 5)}` : 'Đã lưu trên máy, sẽ tự lên Firebase khi có mạng'; })();
+    await busy; busy = null; return out; };
+  const schedule = () => { const out = build(); if (out !== 'err' && Object.keys(out).length) asDraft(kind, out); clearTimeout(t); t = setTimeout(commit, 800); };
+  m.addEventListener('input', schedule);
+  new MutationObserver((_, ob) => { if (!document.body.contains(m)) { ob.disconnect(); (t ? commit() : Promise.resolve()).then((o) => { if (o === 'err') toast('Có ô nhập không phải số nên chưa được lưu.', 4000); if (dirty) { if (okMsg) toast(okMsg); render(); } }); } }).observe(document.body, { childList: true });
+  return { commit, schedule }; }
 
 /* ---------- OPEX nhập tay 2026 ---------- */
 const OPEX_Y = 2026;
@@ -1769,9 +1792,9 @@ function opexEntry() {
       <tr class="ind od"><td class="t" colspan="14"><input id="odNew" class="odn" placeholder="Tên khoản mới, ví dụ: Sửa máy in"> <button class="btn sm" type="button" id="odAdd">+ Thêm dòng</button> <button class="btn sm" type="button" id="odCm">Lấy chi tiết từ comment Ops BP</button> <span class="mut sm">Số mờ là số tách từ comment Ops BP; tháng không có comment thì Others giữ số Ops BP. Bấm "Lấy chi tiết" để chép số mờ thành số nhập.</span></td></tr></tbody></table>`;
     m.querySelectorAll('tr.ind:not(.od) td:first-child').forEach((td) => (td.style.paddingLeft = td.parentElement.querySelector('input[data-f="kwh_low"],input[data-f="kwh_mid"],input[data-f="kwh_peak"],input[data-f="care"],input[data-f="hygienic"],input[data-f="rentokil"],input[data-f="chair_clean"]') ? '30px' : '16px'));
     m.querySelectorAll('tr.od td:first-child').forEach((td) => (td.style.paddingLeft = '30px'));
-    $('#odCm', m).onclick = () => { let n = 0; m.querySelectorAll('input[data-od]').forEach((i) => { if (!i.value && i.placeholder) { i.value = numIn(i.placeholder); n++; } }); recalc(); toast(n ? `Đã chép ${n} ô từ comment Ops BP, bấm Lưu để ghi.` : 'Không có số trong comment để chép.'); };
+    $('#odCm', m).onclick = () => { let n = 0; m.querySelectorAll('input[data-od]').forEach((i) => { if (!i.value && i.placeholder) { i.value = numIn(i.placeholder); n++; } }); recalc(); if (asHook) asHook(); toast(n ? `Đã chép ${n} ô từ comment Ops BP.` : 'Không có số trong comment để chép.'); };
     m.querySelector('#oxG').onclick = (e) => { const b = e.target.closest('[data-del]'); if (!b) return; const n = b.dataset.del; const has = [...m.querySelectorAll(`input[data-od="${CSS.escape(n)}"]`)].some((i) => i.value);
-      b.closest('tr').remove(); CATS = CATS.filter((x) => x !== n); recalc(); };
+      b.closest('tr').remove(); CATS = CATS.filter((x) => x !== n); recalc(); if (asHook) asHook(); };
     $('#odAdd', m).onclick = () => { const n = $('#odNew', m).value.trim(); if (!n) return; if (CATS.includes(n)) { toast('Đã có dòng này'); return; } const keep = snap(); CATS.splice(CATS.length - 1, 0, n); redrawKeep(keep); };
     recalc(); };
   // giữ số đang gõ khi vẽ lại bảng (thêm dòng)
@@ -1792,15 +1815,15 @@ function opexEntry() {
       else v = sm(FN[fn], mm);
       td.textContent = v == null ? '' : fn === 'idx' ? f0(v) : fR3(v); });
     m.querySelectorAll('#oxG input[data-m]').forEach((i) => i.classList.toggle('err', Number.isNaN(numIn(i.value)))); }
-  draw(); $('#oxC', m).onchange = draw; $('#oxG', m).addEventListener('input', recalc);
-  $('#oxS', m).onclick = async () => { const c = C; if (!canSee(c)) return;
-    if (m.querySelector('#oxG input.err')) { toast('Có ô nhập không phải số, kiểm tra ô viền đỏ.', 4000); return; }
+  let asHook = null; draw(); $('#oxG', m).addEventListener('input', recalc);
+  const build = () => { const c = C; if (!canSee(c)) return {}; if (m.querySelector('#oxG input.err')) return 'err';
     const out = {}; for (const mm of MS) { const o = {}; m.querySelectorAll(`input[data-f][data-m="${mm}"]`).forEach((i) => { const x = numIn(i.value); if (fin(x)) o[i.dataset.f] = Math.abs(x); });
       const L = odIn(mm); if (L.some((i) => fin(numIn(i.value)))) o.od = L.map((i) => { const x = numIn(i.value), p = numIn(i.placeholder); return { n: i.dataset.od, v: fin(x) ? Math.abs(x) : fin(p) ? p : null }; }).filter((x) => fin(x.v));
-      const k = K(c, Y, mm), had = (S.up.opex || {})[k]; if (Object.keys(o).length) out[k] = o; else if (had) out[k] = null; }
-    if (!Object.keys(out).length) { m.remove(); return; }
-    $('#oxS', m).disabled = true; const fb = await persist('opex', out); Object.keys(out).forEach((k) => { if (out[k] == null) delete S.up.opex[k]; }); saveCache();
-    m.remove(); toast(fb ? 'Đã lưu OPEX nhập tay lên Firebase' : 'Đã lưu trên máy này, CHƯA lên Firebase. App sẽ tự ghi lại khi kết nối được.', fb ? 2500 : 6000); S.cin = c; render(); };
+      const k = K(c, Y, mm), had = (S.up.opex || {})[k]; if (Object.keys(o).length) { if (JSON.stringify(o) !== JSON.stringify(had)) out[k] = o; } else if (had) out[k] = null; }
+    return out; };
+  const AS = autoSave(m, 'opex', build); asHook = AS.schedule;
+  $('#oxC', m).onchange = async () => { const nc = $('#oxC', m).value; $('#oxC', m).value = C; await AS.commit(); $('#oxC', m).value = nc; draw(); S.cin = nc; };
+  $('#oxS', m).onclick = async () => { if (m.querySelector('#oxG input.err')) { toast('Có ô nhập không phải số, kiểm tra ô viền đỏ.', 4000); return; } $('#oxS', m).disabled = true; await AS.commit(); S.cin = C; m.remove(); };
 }
 const fR3 = (v) => (fin(v) ? Number(v.toFixed(3)).toLocaleString('en-US', { maximumFractionDigits: 3 }) : '');
 /* ---------- Giải trình OPEX ---------- */
@@ -1815,16 +1838,20 @@ function opexExplain(m0, f0x) {
     $('#exG', m).innerHTML = `<table><thead><tr><th class="t">Hạng mục</th>${MS.map((mm) => `<th class="t">${mlab(mm)}/${String(y).slice(2)}</th>`).join('')}</tr></thead><tbody>${items.map(([l, f, t]) => `<tr class="${t === 1 ? 'grp' : ''}"><td class="t">${esc(l)}</td>${MS.map((mm) => { const x = exNote(c, y, mm, f), b = bpNote(c, y, mm, f);
       const v = x ? x.t : b; return `<td><textarea data-f="${f}" data-m="${mm}" data-bp="${esc(b)}" rows="${v ? 3 : 2}" class="${!x && b ? 'frombp' : ''}" title="${x && x.by ? esc(x.by + ' · ' + (x.at || '').slice(0, 10)) : b && !x ? 'Lấy từ comment file Ops BP' : ''}">${esc(v || '')}</textarea></td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
     if (f0x && m0) { const ta = $(`textarea[data-f="${f0x}"][data-m="${m0}"]`, m); if (ta) { ta.focus(); ta.scrollIntoView({ block: 'center', inline: 'center' }); } f0x = null; } };
-  draw(); $('#exC', m).onchange = draw; $('#exY', m).onchange = draw;
-  $('#exS', m).onclick = async () => { const c = $('#exC', m).value, y = +$('#exY', m).value; if (!canSee(c)) return; const who = window.ACC ? window.ACC.user : ''; const out = {};
+  let CY = null; const draw0 = draw; const drawC = () => { CY = [$('#exC', m).value, +$('#exY', m).value]; draw0(); };
+  const build = () => { const [c, y] = CY; if (!canSee(c)) return {}; const who = window.ACC ? window.ACC.user : ''; const out = {};
     MS.forEach((mm) => { const k = K(c, y, mm), old = (S.up.opexnote || {})[k] || {}, o = {};
       m.querySelectorAll(`textarea[data-m="${mm}"]`).forEach((ta) => { const t = ta.value.trim(); if (!t || (!old[ta.dataset.f] && t === (ta.dataset.bp || '').trim())) return; const p = old[ta.dataset.f]; const pt = p && (typeof p === 'string' ? p : p.t);
-        o[ta.dataset.f] = pt === t && typeof p === 'object' ? p : { t, by: who, at: new Date().toISOString() }; });
-      const same = JSON.stringify(o) === JSON.stringify(old); if (!same) out[k] = Object.keys(o).length ? o : null; });
-    if (!Object.keys(out).length) { m.remove(); return; }
-    $('#exS', m).disabled = true; const fb = await persist('opexnote', out); Object.keys(out).forEach((k) => { if (out[k] == null) delete S.up.opexnote[k]; }); saveCache();
-    m.remove(); toast(fb ? 'Đã lưu giải trình OPEX' : 'Đã lưu trên máy này, CHƯA lên Firebase.', fb ? 2500 : 6000); S.cin = c; S.year = y; render(); };
+        o[ta.dataset.f] = pt === t && typeof p === 'object' ? p : pt === t ? p : { t, by: who, at: new Date().toISOString() }; });
+      const strip = (x) => JSON.stringify(Object.fromEntries(Object.entries(x).map(([f, v]) => [f, typeof v === 'string' ? v : v && v.t])));
+      if (strip(o) !== strip(old)) out[k] = Object.keys(o).length ? o : null; });
+    return out; };
+  drawC(); const AS = autoSave(m, 'opexnote', build);
+  const sw = async () => { const nc = $('#exC', m).value, ny = $('#exY', m).value; await AS.commit(); $('#exC', m).value = nc; $('#exY', m).value = ny; drawC(); S.cin = nc; S.year = +ny; };
+  $('#exC', m).onchange = sw; $('#exY', m).onchange = sw;
+  $('#exS', m).onclick = async () => { $('#exS', m).disabled = true; await AS.commit(); S.cin = CY[0]; S.year = CY[1]; m.remove(); };
 }
+
 
 /* P&L Monthly – xuất Excel theo đúng mẫu Cinema Performance Report (mẫu nhúng sẵn trong file, chỉ ghi số vào ô) */
 const XMLESC = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
