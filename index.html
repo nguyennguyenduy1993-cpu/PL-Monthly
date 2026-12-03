@@ -1773,7 +1773,7 @@ function opexEntry() {
   m.querySelector('.mbox').classList.add('wide');
   const MS = Array.from({ length: 12 }, (_, i) => i + 1); let C = null, CATS = [];
   const odPh = (c, mm) => { const b = bpRaw(c, Y, mm), cmo = bpCm(c, Y, mm).others; if (!cmo) return {}; const tg = b && fin(b.others) ? Math.abs(b.others) * 1000 : null; return odParse(cmo, tg); };
-  const draw = () => { const c = (C = $('#oxC', m).value); CATS = odCats(c, Y); const R = Object.fromEntries(OPEX_IN.map((x) => [x[0], x])); const bands = hasBands(c);
+  const draw = (cats0) => { const c = (C = $('#oxC', m).value); CATS = cats0 || odCats(c, Y); const R = Object.fromEntries(OPEX_IN.map((x) => [x[0], x])); const bands = hasBands(c);
     const head = `<tr><th class="t">Hạng mục</th><th class="t">ĐV</th>${MS.map((i) => `<th>${mlab(i)}</th>`).join('')}</tr>`;
     const calc = (lab, fn, cls = 'calc', u = 'triệu đ') => `<tr class="${cls}"><td class="t">${lab}</td><td class="t mut">${u}</td>${MS.map((mm) => `<td data-calc="${fn}" data-m="${mm}"></td>`).join('')}</tr>`;
     const row = (f, ind) => { const [, lab, u] = R[f]; return `<tr${ind ? ' class="ind"' : ''}><td class="t">${lab}</td><td class="t mut">${unitLab[u]}</td>${MS.map((mm) => { const b = bpRaw(c, Y, mm), o = (S.up.opex || {})[K(c, Y, mm)] || {};
@@ -1789,18 +1789,17 @@ function opexEntry() {
       ${bands ? calc('Electricity index', 'idx', 'calc ind', 'kWh') + ['kwh_low', 'kwh_mid', 'kwh_peak'].map((f) => row(f, 2)).join('') : row('elec_index', 1)}${row('op_hour', 1)}
       ${calc('Cleaning (dịch vụ & DCVS)', 'clean', 'calc ind')}${['care', 'hygienic', 'rentokil', 'chair_clean'].map((f) => row(f, 2)).join('')}${row('drinking', 1)}
       ${calc('Others', 'oth', 'calc ind')}${CATS.map(odRow).join('')}
-      <tr class="ind od"><td class="t" colspan="14"><input id="odNew" class="odn" placeholder="Tên khoản mới, ví dụ: Sửa máy in"> <button class="btn sm" type="button" id="odAdd">+ Thêm dòng</button> <button class="btn sm" type="button" id="odCm">Lấy chi tiết từ comment Ops BP</button> <span class="mut sm">Số mờ là số tách từ comment Ops BP; tháng không có comment thì Others giữ số Ops BP. Bấm "Lấy chi tiết" để chép số mờ thành số nhập.</span></td></tr></tbody></table>`;
+      <tr class="ind od"><td class="t" colspan="14"><input id="odNew" class="odn" placeholder="Tên khoản mới, ví dụ: Sửa máy in"> <button class="btn sm" type="button" id="odAdd">+ Thêm dòng</button> <button class="btn sm" type="button" id="odCm">Lấy chi tiết từ comment Ops BP</button></td></tr></tbody></table>`;
     m.querySelectorAll('tr.ind:not(.od) td:first-child').forEach((td) => (td.style.paddingLeft = td.parentElement.querySelector('input[data-f="kwh_low"],input[data-f="kwh_mid"],input[data-f="kwh_peak"],input[data-f="care"],input[data-f="hygienic"],input[data-f="rentokil"],input[data-f="chair_clean"]') ? '30px' : '16px'));
     m.querySelectorAll('tr.od td:first-child').forEach((td) => (td.style.paddingLeft = '30px'));
     $('#odCm', m).onclick = () => { let n = 0; m.querySelectorAll('input[data-od]').forEach((i) => { if (!i.value && i.placeholder) { i.value = numIn(i.placeholder); n++; } }); recalc(); if (asHook) asHook(); toast(n ? `Đã chép ${n} ô từ comment Ops BP.` : 'Không có số trong comment để chép.'); };
     m.querySelector('#oxG').onclick = (e) => { const b = e.target.closest('[data-del]'); if (!b) return; const n = b.dataset.del; const has = [...m.querySelectorAll(`input[data-od="${CSS.escape(n)}"]`)].some((i) => i.value);
       b.closest('tr').remove(); CATS = CATS.filter((x) => x !== n); recalc(); if (asHook) asHook(); };
-    $('#odAdd', m).onclick = () => { const n = $('#odNew', m).value.trim(); if (!n) return; if (CATS.includes(n)) { toast('Đã có dòng này'); return; } const keep = snap(); CATS.splice(CATS.length - 1, 0, n); redrawKeep(keep); };
+    $('#odAdd', m).onclick = () => { const n = $('#odNew', m).value.trim(); if (!n) return; if (CATS.includes(n)) { toast('Đã có dòng này'); return; } const keep = snap(); CATS.splice(CATS.length - 1, 0, n); redrawKeep(keep); $('#odNew', m).value = ''; };
     recalc(); };
   // giữ số đang gõ khi vẽ lại bảng (thêm dòng)
   const snap = () => [...m.querySelectorAll('#oxG input[data-m]')].map((i) => [i.dataset.f ? 'f:' + i.dataset.f : 'o:' + i.dataset.od, i.dataset.m, i.value]);
-  const redrawKeep = (keep) => { const cats = CATS.slice(); draw(); CATS = cats; const tb = m.querySelector('#oxG tbody'); const last = tb.querySelector('tr.od:last-child');
-    const have = new Set([...m.querySelectorAll('input[data-od]')].map((i) => i.dataset.od)); cats.filter((n) => !have.has(n)).forEach((n) => { const t = document.createElement('tbody'); t.innerHTML = `<tr class="ind od"><td class="t" style="padding-left:30px">${esc(n)}</td><td class="t mut">nghìn đ</td>${MS.map((mm) => `<td><input data-od="${esc(n)}" data-m="${mm}" inputmode="decimal"></td>`).join('')}</tr>`; tb.insertBefore(t.firstElementChild, last); });
+  const redrawKeep = (keep) => { draw(CATS.slice());
     keep.forEach(([k, mm, v]) => { const sel = k.startsWith('f:') ? `input[data-f="${k.slice(2)}"][data-m="${mm}"]` : `input[data-od="${CSS.escape(k.slice(2))}"][data-m="${mm}"]`; const i = $(sel, m); if (i) i.value = v; }); recalc(); };
   const val = (f, mm) => { const i = $(`input[data-f="${f}"][data-m="${mm}"]`, m); if (!i) return null; const x = numIn(i.value); if (fin(x)) return Math.abs(x); const p = numIn(i.placeholder); return fin(p) ? p : null; };
   const sm = (fs, mm) => fs.reduce((a, f) => { const v = val(f, mm); return fin(v) ? (a || 0) + v : a; }, null);
