@@ -2301,7 +2301,11 @@ function filmCmp(c, P) {
     const freed = rows.filter((f) => f.flag === 'Dư suất').reduce((a, f) => a + cutW(f), 0), room = Math.max(0, Math.floor(mx - cur)); let pool = room + freed, gave = 0;
     rows.filter((f) => f.flag === 'Thiếu suất').forEach((f) => { f.want = Math.max(1, Math.round(f.dS || 1)); f.give = Math.min(f.want, pool); pool -= f.give; gave += f.give;
       f.adv = f.give ? `+${f.give} suất/ngày` : 'đã chạm max suất rạp'; });
-    ci = { cur, mx, mn, room, freed, gave, ...cap }; }
+    // cắt suất không làm tổng suất rơi dưới min: được cắt = phần trên min + số suất chuyển sang phim thiếu suất; ưu tiên suất không khách, rồi %OCC thấp nhất
+    let cp = Math.max(0, Math.floor(cur - mn)) + gave;
+    rows.filter((f) => f.flag === 'Dư suất').sort((a, b) => (a.adm === 0 ? -1 : 0) - (b.adm === 0 ? -1 : 0) || (a.occupancy || 0) - (b.occupancy || 0)).forEach((f) => {
+      f.cutW = cutW(f); f.cut = Math.min(f.cutW, cp); cp -= f.cut; f.adv = f.cut ? `-${f.cut} suất/ngày` : 'giữ suất, rạp ở mức min'; });
+    ci = { cur, mx, mn, room, freed, gave, cpLeft: cp, ...cap }; }
   return { rows, TA, TS, avg, occ, nd: ndF, ci, hasY: !!Y, hasW: !!W };
 }
 
@@ -2330,13 +2334,16 @@ function dailyNotes(c, P) {
       if (CIx && fin(f.give) && f.give < f.want) add('good', `${base} Rạp đang chạy ${sd(CIx.cur)}/${CIx.mx} suất tối đa/ngày, ${f.give ? `chỉ thêm được ${f.give} suất/ngày` : 'không còn suất để thêm'}${f.give && CIx.freed ? ` (lấy từ phim dư suất${CIx.room ? ' và phần còn trống tới max' : ''})` : ''}.`,
         `${f.give ? `Thêm ${f.give} suất giờ cao điểm cho ${nx}; x` : 'X'}ếp phim này vào phòng nhiều ghế hơn ở giờ cao điểm; lấy thêm suất từ phim %OCC thấp nhất nếu cần${slow}.`, 'Top film');
       else add('good', `${base} Cần khoảng ${f.adv} để %OCC về ${pc(OCC_TG)}.`, `Thêm suất giờ cao điểm cho ${nx}${CIx && CIx.freed ? ', lấy suất từ phim dư suất bên dưới' : ''}${slow}.`, 'Top film'); });
-    cold.forEach((f) => { if (f.adm === 0) { add('bad', `${f.film}: ${f0(f.sessions)} suất không có khách.`, `Rà suất giờ thấp điểm của phim này cho ${nx}; giữ lại nếu là suất theo cam kết phát hành.`, 'Top film'); return; }
+    cold.forEach((f) => { const CIx = fc.ci; if (CIx && fin(f.cut) && f.cut < f.cutW) {
+        add(f.adm === 0 ? 'bad' : 'warn', `${f.film}: ${f.adm === 0 ? `${sd(f.sessions / N1)} suất/ngày không có khách` : `dư suất – %OCC ${pc(f.occupancy)}, ${sd(f.sessions / N1)} suất/ngày, ${fR(f.aps)} admit/suất`}. Rạp đang chạy ${sd(CIx.cur)} suất/ngày, min ${CIx.mn} suất: ${f.cut ? `chỉ cắt được ${f.cut} suất/ngày` : 'không cắt thêm được'}.`,
+          `Giữ tổng suất từ ${CIx.mn} trở lên: ${f.cut ? `cắt ${f.cut} suất giờ thấp điểm cho ${nx}, ` : ''}dời các suất vắng của phim này sang giờ đông khách hơn hoặc phòng nhỏ hơn, hoặc chuyển cho phim có %OCC cao nhất.`, 'Top film'); return; }
+      if (f.adm === 0) { add('bad', `${f.film}: ${f0(f.sessions)} suất không có khách.`, `Rà suất giờ thấp điểm của phim này cho ${nx}; giữ lại nếu là suất theo cam kết phát hành.`, 'Top film'); return; }
       add((f.dy || 0) < 0 || (f.dw || 0) < 0 ? 'bad' : 'warn', `${f.film}: dư suất – %OCC ${pc(f.occupancy)}, ${sd(f.sessions / N1)} suất/ngày, ${fR(f.aps)} admit/suất${tr(f) ? ', admit ' + tr(f) : ''}. Nên ${f.adv} để %OCC về ${pc(OCC_TG)}.`,
         `Cắt suất giờ thấp điểm cho ${nx}, giữ suất giờ cao điểm; chuyển suất sang phim thiếu suất.`, 'Top film'); });
     const one = R.filter((f) => !f.preview && !f.isNew && f.adm > 0 && f.flag !== 'Dư suất' && f.sessions / N1 <= 1 && fin(f.occupancy) && f.occupancy < OCC_TG).slice(0, 4);
-    one.forEach((f) => add('warn', `${f.film}: còn ${sd(f.sessions / N1)} suất/ngày, %OCC ${pc(f.occupancy)}, ${fR(f.aps)} admit/suất.`, `Kiểm tra cam kết suất với phát hành; không có cam kết thì bỏ suất này cho ${nx} và trả suất cho phim thiếu suất.`, 'Top film'));
+    one.forEach((f) => add('warn', `${f.film}: còn ${sd(f.sessions / N1)} suất/ngày, %OCC ${pc(f.occupancy)}, ${fR(f.aps)} admit/suất.`, fc.ci && fc.ci.cpLeft <= 0 ? `Kiểm tra cam kết suất với phát hành; không có cam kết thì chuyển suất này cho phim %OCC cao hơn ${nx}, không bỏ suất vì rạp đang ở mức min ${fc.ci.mn} suất.` : `Kiểm tra cam kết suất với phát hành; không có cam kết thì bỏ suất này cho ${nx} và trả suất cho phim thiếu suất.`, 'Top film'));
     const cap = SCAP[c]; if (cap) { const cur = fc.TS / N1, mn = cap.rooms * MIN_PER_ROOM, mx = cap.max, r1 = (v) => Math.round(v);
-      const plus = hot.reduce((a, f) => a + (fin(f.give) ? f.give : Math.max(1, r1(f.dS))), 0), minus = cold.reduce((a, f) => a + (f.adm === 0 ? r1(f.sessions / N1) : Math.max(1, r1(-f.dS))), 0), proj = cur + plus - minus;
+      const plus = hot.reduce((a, f) => a + (fin(f.give) ? f.give : Math.max(1, r1(f.dS))), 0), minus = cold.reduce((a, f) => a + (fin(f.cut) ? f.cut : f.adm === 0 ? r1(f.sessions / N1) : Math.max(1, r1(-f.dS))), 0), proj = cur + plus - minus;
       const st = `Tổng suất ${sd(cur)} suất/ngày, khung của rạp ${mn}–${mx} suất (${cap.rooms} phòng, ${f0(cap.seats)} ghế)`;
       const pr = 'ưu tiên phim dư suất và phim còn 1 suất %OCC thấp';
       if (cur > mx) add('warn', `${st}: đang vượt max ${mx} khoảng ${sd(cur - mx)} suất.`, `Giảm ít nhất ${Math.ceil(cur - mx)} suất/ngày cho ${nx}, ${pr}${plus ? '; suất thêm cho phim thiếu suất phải lấy từ suất cắt, không tăng tổng' : ''}.`, 'Top film');
