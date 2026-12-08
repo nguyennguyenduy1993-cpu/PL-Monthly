@@ -250,6 +250,7 @@ tr.roff td{background:#FBF7EF}
 .klist>li::marker{font-size:1.2em}.klist li.arr{font-weight:600}.ksub>li{color:var(--ink2);font-weight:400}
 
 .info{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#E8A317;color:#fff;font-size:10px;font-weight:700;cursor:help;margin-left:4px;vertical-align:1px}
+.mgm{color:var(--bad);font-weight:700;cursor:help;margin-left:1px}
 </style>
 </head>
 <body>
@@ -843,12 +844,16 @@ function monthRec(c, y, m) {
   COSTF.forEach((f) => { let x = p ? p[f] : null; if (!fin(x) || (ZM.has(f) && x === 0)) x = null; if (x != null && !NONMONEY.has(f)) x = -Math.abs(x); r[f] = x; });
   // payroll: headcount report first (MGM + staff, lương hành chính + phụ trội); Business Plan only has staff payroll
   const h = hcGet(c, y, m); const mo = opexGet(c, y, m); const mPay = mo && (fin(mo.payroll_gs) || fin(mo.payroll_barista));
-  if (h && mPay) { r.payroll_mgm = -(h.mgm_salary + h.mgm_ot); r.ot_mgm = -h.mgm_ot; r.ot_staff = null; r.payroll_ot = r.ot_mgm; r.payroll_staff = (r.payroll_gs || 0) + (r.payroll_barista || 0); r.payroll = r.payroll_mgm + r.payroll_staff;
+  // tháng nhập tay GS/Barista: Payroll staff = GS + Barista + phụ trội staff (headcount) + ca đêm 30%
+  const nsf = fin(r.night_shift) ? r.night_shift : 0;
+  if (h && mPay) { r.payroll_mgm = -(h.mgm_salary + h.mgm_ot); r.ot_mgm = -h.mgm_ot; r.ot_staff = h.staff_ot ? -h.staff_ot : null; r.payroll_ot = -(h.mgm_ot + (h.staff_ot || 0)); r.payroll_staff = (r.payroll_gs || 0) + (r.payroll_barista || 0) + (r.ot_staff || 0) + nsf; r.payroll = r.payroll_mgm + r.payroll_staff;
     r.hc_mgm = h.hc_mgm; r.hc_staff = h.hc_staff; r.hours_staff = h.hours_staff || null; }
   else if (h) {
     r.payroll_mgm = -(h.mgm_salary + h.mgm_ot); r.payroll_staff = -(h.staff_salary + h.staff_ot); r.payroll = r.payroll_mgm + r.payroll_staff;
     r.ot_mgm = -h.mgm_ot; r.ot_staff = -h.staff_ot; r.payroll_gs = -h.gs_salary; r.payroll_barista = -h.bar_salary || null; r.payroll_ot = -(h.mgm_ot + h.staff_ot); r.night_shift = null;
     r.hc_mgm = h.hc_mgm; r.hc_staff = h.hc_staff; r.hours_staff = h.hours_staff || null;
+  } else if (mPay) { // chưa có headcount: Payroll MGM tạm = 0 (đánh dấu *), tổng vẫn chạy với số đã nhập
+    r.payroll_staff = (r.payroll_gs || 0) + (r.payroll_barista || 0) + nsf; r.payroll_mgm = 0; r.mgm_miss = true; r.payroll = r.payroll_staff; r.payroll_ot = null; r.ot_mgm = r.ot_staff = null; r.hc_mgm = r.hc_staff = r.hours_staff = null;
   } else { r.payroll_staff = r.payroll; r.payroll_mgm = null; r.payroll_ot = null; r.ot_mgm = r.ot_staff = null; r.hc_mgm = r.hc_staff = r.hours_staff = null; }
   return r;
 }
@@ -867,7 +872,7 @@ function agg(c, y, months) {
   o.elec_ph = fin(o.elec_index) && o.op_hour ? o.elec_index / o.op_hour : null;
   o.hc_total = fin(o.hc_mgm) || fin(o.hc_staff) ? (o.hc_mgm || 0) + (o.hc_staff || 0) : null;
   if (full('trans_co') && full('trans_ticket')) { o.strike_trans = o.trans_co / o.trans_ticket; o.strike_adm = o.trans_co / o.adm; o.bill = o.co_net_k / o.trans_co; }
-  o.partial = months.length - ok.length; o.manualF = ok.length === 1 ? ok[0].manualF : null;
+  o.partial = months.length - ok.length; o.manualF = ok.length === 1 ? ok[0].manualF : null; o.mgmMiss = months.filter((m, i) => recs[i] && recs[i].mgm_miss);
   o.payroll_gap = o.cnt.payroll_mgm < ok.length || o.cnt.payroll_staff < ok.length; // chỉ xét tháng có số (tháng rạp chưa hoạt động không tính là thiếu)
   if (!o.miss.payroll_mgm && o.payroll_gap) o.miss.payroll_mgm = o.miss.payroll_staff;
   o.miss.payroll = [...new Set([...(o.miss.payroll_mgm || []), ...(o.miss.payroll_staff || [])])].sort((x, y) => x - y);
@@ -1489,8 +1494,9 @@ function opex(P) {
   const ML = OPEX_ML;
   const recs = Array.from({ length: 12 }, (_, i) => agg(P.c, P.y, [i + 1]));
   const yc = P.ytd, yl = P.ytdLy; const BPF = new Set(['payroll', 'payroll_mgm', 'payroll_staff', 'stationery_total', 'utilities', 'electricity', 'cleaning', 'drinking', 'others', 'ctrl']); const bv = (f) => (P.bpY && BPF.has(f) && fin(P.bpY[f]) ? Math.abs(P.bpY[f]) : null);
+  const mgS = (o, f) => (o && o.mgmMiss && o.mgmMiss.length && ['payroll_mgm', 'payroll', 'ctrl'].includes(f) ? `<sup class="mgm" title="Chưa có Payroll for Manager ${o.mgmMiss.map(mlab).join(', ')} (chưa upload headcount): tạm tính bằng 0">*</sup>` : '');
   const okv = (o, f) => o && fin(o[f]) && !(['ctrl', 'payroll'].includes(f) && o.payroll_gap) ? Math.abs(o[f]) : null;
-  const mt = `<div class="card tw" style="margin-top:12px"><div class="ct">Chi phí theo tháng ${P.y}</div><table><thead><tr><th>Hạng mục</th>${recs.map((x, i) => `<th class="${P.M.includes(i + 1) ? 'on' : ''}">${mlab(i + 1)}</th>`).join('')}<th class="sep">YTD</th><th>YTD BP</th><th>vs BP</th><th>YTD LY</th><th>vs LY</th></tr></thead><tbody>${ML.map(([l, f, t]) => { const fm = t === 5 ? fR : f0; const ok = (x) => x && fin(x[f]) && !(f === 'ctrl' && x.payroll_gap); return `<tr class="${t === 2 ? 'tot' : t === 1 ? 'grp b' : t >= 3 ? 'l2' : 'l1'}"><td>${l}</td>${recs.map((x, i) => { const cm = noteMark(P.c, P.y, i + 1, f); const mn = x && x.manualF && x.manualF.includes(f); return `<td${cm ? ` class="cm" data-act="cm" data-f="${f}" data-m="${i + 1}" title="${esc(cm)}"` : ''}>${ok(x) ? fm(Math.abs(x[f])) : '–'}${mn ? '<sup class="mn">✎</sup>' : ''}</td>`; }).join('')}<td class="sep">${t === 5 ? fR(yc && yc.elec_ph) : fm(okv(yc, f))}</td><td>${fm(bv(f))}</td><td class="${tone('cost', t === 5 ? null : ch(okv(yc, f), bv(f)))}">${t === 5 ? '–' : dp(ch(okv(yc, f), bv(f)))}</td><td>${t === 5 ? fR(yl && yl.elec_ph) : fm(okv(yl, f))}</td><td class="${tone('cost', ch(t === 5 ? yc && yc.elec_ph : okv(yc, f), t === 5 ? yl && yl.elec_ph : okv(yl, f)))}">${dp(ch(t === 5 ? yc && yc.elec_ph : okv(yc, f), t === 5 ? yl && yl.elec_ph : okv(yl, f)))}</td></tr>`; }).join('')}</tbody></table></div>`;
+  const mt = `<div class="card tw" style="margin-top:12px"><div class="ct">Chi phí theo tháng ${P.y}</div><table><thead><tr><th>Hạng mục</th>${recs.map((x, i) => `<th class="${P.M.includes(i + 1) ? 'on' : ''}">${mlab(i + 1)}</th>`).join('')}<th class="sep">YTD</th><th>YTD BP</th><th>vs BP</th><th>YTD LY</th><th>vs LY</th></tr></thead><tbody>${ML.map(([l, f, t]) => { const fm = t === 5 ? fR : f0; const ok = (x) => x && fin(x[f]) && !(f === 'ctrl' && x.payroll_gap); return `<tr class="${t === 2 ? 'tot' : t === 1 ? 'grp b' : t >= 3 ? 'l2' : 'l1'}"><td>${l}</td>${recs.map((x, i) => { const cm = noteMark(P.c, P.y, i + 1, f); const mn = x && x.manualF && x.manualF.includes(f); return `<td${cm ? ` class="cm" data-act="cm" data-f="${f}" data-m="${i + 1}" title="${esc(cm)}"` : ''}>${ok(x) ? fm(Math.abs(x[f])) : '–'}${mn ? '<sup class="mn">✎</sup>' : ''}${mgS(x, f)}</td>`; }).join('')}<td class="sep">${t === 5 ? fR(yc && yc.elec_ph) : fm(okv(yc, f))}${mgS(yc, f)}</td><td>${fm(bv(f))}</td><td class="${tone('cost', t === 5 ? null : ch(okv(yc, f), bv(f)))}">${t === 5 ? '–' : dp(ch(okv(yc, f), bv(f)))}</td><td>${t === 5 ? fR(yl && yl.elec_ph) : fm(okv(yl, f))}</td><td class="${tone('cost', ch(t === 5 ? yc && yc.elec_ph : okv(yc, f), t === 5 ? yl && yl.elec_ph : okv(yl, f)))}">${dp(ch(t === 5 ? yc && yc.elec_ph : okv(yc, f), t === 5 ? yl && yl.elec_ph : okv(yl, f)))}</td></tr>`; }).join('')}</tbody></table></div>`;
   return `${t1}${band}${mt}`;
 }
 const OPEX_ML = [['a. Payroll', 'payroll', 1], ['Payroll for Manager', 'payroll_mgm'], ['Lương phụ trội MGM', 'ot_mgm', 3], ['Payroll for cinema staff', 'payroll_staff'], ['Guest Service', 'payroll_gs', 3], ['Barista', 'payroll_barista', 3], ['Lương phụ trội staff', 'ot_staff', 3], ['Lương phụ trội ca đêm (30%)', 'night_shift', 3],
@@ -3329,6 +3335,7 @@ function healthCheck(P) {
     if ([cur.scph, g(ly, 'scph')].every(fin)) sub.push(sg(`Staff Cost Per Head ${f2(Math.abs(ly.scph))} → ${f2(Math.abs(cur.scph))} (${dp(chg(Math.abs(cur.scph), Math.abs(ly.scph)))}).`, Math.abs(cur.scph) - Math.abs(ly.scph), 1));
     if ([cur.elec_ph, g(ly, 'elec_ph')].every(fin)) sub.push(sg(`kWh / Operation Hour ${f2(ly.elec_ph)} → ${f2(cur.elec_ph)} (${dp(chg(cur.elec_ph, ly.elec_ph))}).`, cur.elec_ph - ly.elec_ph, 1));
     if (cur.payroll_gap) sub.push({ lv: 'warn', t: 'Payroll chưa đủ số, các chỉ số chi phí có thể thấp hơn thực tế.' });
+    if (cur.mgmMiss && cur.mgmMiss.length) sub.push({ lv: 'warn', t: `Chưa có Payroll for Manager ${cur.mgmMiss.map(mlab).join(', ')} (chưa upload headcount), đang tạm tính bằng 0: a. Payroll và Controllable Cost thấp hơn thực tế.` });
     if (sub.length) N.push(nItem('Hiệu quả chi phí so với cùng kỳ:', sub, '')); }
   { const sub = []; if ([cur.spp, g(ly, 'spp')].every(fin)) sub.push(`SPP ${cmpV(cur.spp, ly.spp, 'nghìn đ')}.`); if ([cur.strike_adm, g(ly, 'strike_adm')].every(fin)) sub.push(`% Strike Rate Admits ${cmpP(cur.strike_adm, ly.strike_adm)}.`);
     if (sub.length) N.push(nItem('F&B so với cùng kỳ (chi tiết ở mục F&B theo tháng):', sub, '')); }
