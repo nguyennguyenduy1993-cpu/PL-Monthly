@@ -263,6 +263,7 @@ tr.roff td{background:#FBF7EF}
   <div class="ctl dday" hidden><label for="dFromB">Từ</label><button type="button" class="sel dpick" id="dFromB"></button><label for="dToB">đến</label><button type="button" class="sel dpick" id="dToB"></button></div>
   <div class="ctl dsel"><label for="mFrom">Từ</label><select id="mFrom" class="sel"></select><label for="mTo">đến</label><select id="mTo" class="sel"></select></div>
   <button class="btn" id="bUp" type="button" title="PDF Vista (tháng hoặc ngày), Concession Item Sales, Ops Business Plan, Programming Monthly Report, Daily CO Excel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>Tải dữ liệu</button>
+  <button class="btn" id="bAdm" type="button" hidden title="Admission theo ngày của 6 rạp, từ ngày đến ngày đang chọn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>Admission</button>
   <button class="btn pri" id="bXls" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>Excel</button>
   <input type="file" id="fUp" accept=".pdf,.xlsx" multiple hidden>
  </div>
@@ -1144,7 +1145,7 @@ const star = (o, f) => (o && o.miss && o.miss[f] && o.miss[f].length ? `<span cl
 function setMode() {
   if ((S.mode === 'pl' || S.mode === 'fnb') && !window.PLOK) S.mode = 'daily';
   const dm = S.mode === 'daily' || S.mode === 'fnb'; document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.m === S.mode));
-  const tg = (sel, show) => { const e = $(sel); if (e) e.hidden = !show; }; tg('.ctl.dday', dm); tg('.ctl.dsel', !dm); tg('.ctl.ysel0', !dm);
+  const tg = (sel, show) => { const e = $(sel); if (e) e.hidden = !show; }; tg('.ctl.dday', dm); tg('.ctl.dsel', !dm); tg('.ctl.ysel0', !dm); tg('#bAdm', S.mode === 'daily' && !!(window.ACC && window.ACC.role === 'AM'));
   const want = S.mode === 'fnb' ? 'f' : dm ? 'd' : 'p'; const nav = $('#nav'); if (nav && (nav.dataset.k || '')[0] !== want) { nav.dataset.k = want; nav.innerHTML = (S.mode === 'fnb' ? [] : dm ? DSECS : SECS).map(([id, t]) => `<a data-s="${id}">${t}</a>`).join(''); }
   document.title = S.mode === 'fnb' ? 'F&B' : dm ? 'Daily CO' : 'P&L Monthly';
 }
@@ -1737,6 +1738,7 @@ async function init() {
   fu.onchange = () => { if (fu.files.length) uploadAny([...fu.files]); fu.value = ''; };
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) uploadAny([...e.dataTransfer.files]); });
+  $('#bAdm').onclick = () => exportAdm().catch((e) => toast('Lỗi xuất Excel: ' + e.message, 5000));
   $('#bXls').onclick = () => (S.mode === 'daily' ? exportDaily() : exportExcel()).catch((e) => toast('Lỗi xuất Excel: ' + e.message, 5000));
   $('#bData').onclick = () => dataModal();
   $('#bMiss').onclick = () => missModal();
@@ -2692,6 +2694,29 @@ function summarySheet(sh, vis, d, refs) {
     const LV = { bad: 'Cần xử lý', warn: 'Lưu ý', good: 'Tốt', flat: 'Theo dõi' }, ST = { bad: 16, warn: 17, good: 15, flat: 10 };
     dailyNotes(c, P).forEach((n) => { sh.set(r, 1, `${n.grp || ''} · ${LV[n.lv]}`, ST[n.lv]); sh.set(r, 2, n.text + (n.action ? '  → ' + n.action : ''), 12); for (let i = 3; i <= 7; i++) sh.set(r, i, '', 12); sh.merges.push(`C${r}:H${r}`); sh.heights[r] = Math.max(15, 13 * Math.ceil((n.text.length + n.action.length) / 95)); r++; });
     r += 2; });
+}
+
+/* Admission theo ngày của 6 rạp (chỉ tài khoản AM), từ ngày – đến ngày đang chọn ở tab Daily */
+async function exportAdm() {
+  if (!(window.ACC && window.ACC.role === 'AM')) return; const a = S.dfrom, b = S.dto; if (!a || !b) { toast('Chọn khoảng ngày trước khi xuất.'); return; }
+  toast('Đang tạo file Excel…'); const X = xBook(), sh = X.sheet('Admission'), L = X.colL, C = CINV(), days = dRange(a, b), TH = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  const nC = C.length, cT = 2 + nC, r0 = 4, rL = r0 + days.length - 1;
+  sh.set(1, 0, `Admission theo ngày – 6 rạp (${a.split('-').reverse().join('/')} – ${b.split('-').reverse().join('/')})`, 9);
+  sh.set(2, 0, 'Nguồn: Marketing Report theo ngày; ô trống là ngày chưa có số.', 14);
+  ['Thứ', 'Ngày', ...C.map((ci) => ci.short || ci.name), 'Tổng 6 rạp'].forEach((h, j) => sh.set(3, j, h, 1));
+  let miss = 0;
+  days.forEach((d, i) => { const r = r0 + i; sh.set(r, 0, TH[dDow(d)], 13); sh.set(r, 1, xSerial(d), 5);
+    C.forEach((ci, j) => { const q = dayRec(ci.code, d), v = q && fin(q.adm) ? q.adm : null; if (v == null) miss++; sh.set(r, 2 + j, v, 2); });
+    sh.set(r, cT, { f: `IF(COUNT(${L(2)}${r}:${L(1 + nC)}${r}),SUM(${L(2)}${r}:${L(1 + nC)}${r}),"")` }, 6); });
+  const rt = rL + 1; sh.set(rt, 0, 'Tổng', 11); sh.set(rt, 1, '', 11);
+  for (let j = 2; j <= cT; j++) sh.set(rt, j, { f: `SUM(${L(j)}${r0}:${L(j)}${rL})` }, 6);
+  const ra = rt + 1; sh.set(ra, 0, 'Bình quân/ngày', 11); sh.set(ra, 1, '', 11);
+  for (let j = 2; j <= cT; j++) sh.set(ra, j, { f: `IFERROR(AVERAGE(${L(j)}${r0}:${L(j)}${rL}),"")` }, 6);
+  sh.widths = { 0: 7, 1: 12, [cT]: 13 }; C.forEach((_, j) => (sh.widths[2 + j] = 13)); sh.freeze = [3, 2];
+  const blob = await X.build(); const name = `Admission_6_rap_${a}_${b}.xlsx`; window.__xlsx = blob;
+  if (window.claude && window.claude.use) { const dl = await window.claude.use('downloads').catch(() => null); if (dl) { try { await dl.save({ filename: name, data: blob }); toast('Đã xuất ' + name); } catch (e) { toast('Chưa tải được file: ' + (e.message || e), 5000); } return; } }
+  const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = name; document.body.appendChild(el); el.click(); setTimeout(() => { URL.revokeObjectURL(el.href); el.remove(); }, 1000);
+  toast(miss ? `Đã xuất ${name} (${miss} ô chưa có số)` : 'Đã xuất ' + name);
 }
 
 /* ---------- Transactions Export (Vista): tách Transaction BO / CO theo kênh ----------
